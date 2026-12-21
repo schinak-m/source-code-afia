@@ -1,0 +1,42 @@
+diff --git clinics/booking.py clinics/booking.py
+index 9fb5283..c363ceb 100644
+--- clinics/booking.py
++++ clinics/booking.py
+@@ -69,12 +69,13 @@ def book(
+ 
+ 
+ def cancel(store: BookingStore, appointment_id: str) -> Appointment:
+-    """Cancels an appointment."""
+-    appointment = store.appointments.get(appointment_id)
+-    if appointment is None:
++    """Cancels an appointment and frees its slot for another patient."""
++    appt = store.appointments.get(appointment_id)
++    if appt is None:
+         raise NotFoundError(appointment_id)
+-    appointment.status = "cancelled"
+-    return appointment
++    appt.status = "cancelled"
++    store.taken_slots(appt.clinic_id).remove(appt.starts_at)
++    return appt
+ 
+ 
+ def find_by_phone(store: BookingStore, patient_phone: str) -> list[Appointment]:
+diff --git tests/test_booking.py tests/test_booking.py
+index d06569f..26e427f 100644
+--- tests/test_booking.py
++++ tests/test_booking.py
+@@ -34,6 +34,14 @@ def test_find_by_phone():
+     assert len(find_by_phone(store, "0750 123 4567")) == 1
+ 
+ 
++def test_cancelled_slot_can_be_booked_again():
++    store = BookingStore()
++    appt = book(store, "DUH-1", NINE_AM, "Layla Hassan", "0750 123 4567")
++    cancel(store, appt.appointment_id)
++    again = book(store, "DUH-1", NINE_AM, "Omar Ali", "0770 765 4321")
++    assert again.status == "booked"
++
++
+ # ---------------------------------------------------------------
+ # YOUR TESTS: add your three unusual inputs below.
+ # Example ideas: book a slot that was cancelled, search for a

@@ -1,0 +1,7 @@
+# Lint rules for the Afia case. Run with: ruff check .
+target-version = "py311"
+line-length = 100
+extend-exclude = ["week*"]
+
+[lint]
+select = ["E", "F", "B"]

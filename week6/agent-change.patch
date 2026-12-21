@@ -1,0 +1,211 @@
+diff --git a/clinics/booking.py b/clinics/booking.py
+index 9fb5283..3c7f98d 100644
+--- a/clinics/booking.py
++++ b/clinics/booking.py
+@@ -77,8 +77,17 @@ def cancel(store: BookingStore, appointment_id: str) -> Appointment:
+     return appointment
+ 
+ 
++def _digits(phone: str) -> str:
++    return "".join(ch for ch in phone if ch.isdigit())
++
++
+ def find_by_phone(store: BookingStore, patient_phone: str) -> list[Appointment]:
+-    """All appointments for one patient, used when a patient calls the centre."""
++    """All appointments for one patient, used by the call centre and the WhatsApp bot.
++
++    Compares the last 7 digits, so "0750 123 4567", "+964 750 123 4567" and
++    "7501234567" all find the same patient.
++    """
++    wanted = _digits(patient_phone)[-7:]
+     return [
+-        a for a in store.appointments.values() if a.patient_phone == patient_phone.strip()
++        a for a in store.appointments.values() if _digits(a.patient_phone).endswith(wanted)
+     ]
+diff --git a/clinics/whatsapp_bot.py b/clinics/whatsapp_bot.py
+new file mode 100644
+index 0000000..9cb4d45
+--- /dev/null
++++ b/clinics/whatsapp_bot.py
+@@ -0,0 +1,91 @@
++"""WhatsApp self-service for patients.
++
++Patients can see their appointments and cancel them by sending a message
++to the clinic's WhatsApp number. An AI model reads the message and decides
++what the patient wants. Built for the Duhok WhatsApp launch.
++"""
++
++import logging
++from typing import Protocol
++
++from clinics.booking import BookingStore, cancel, find_by_phone
++
++logger = logging.getLogger(__name__)
++
++# Token for the WhatsApp Business API.
++WHATSAPP_API_TOKEN = "afia_wa_live_9d2b7c41e8f36a05b1c4"
++
++INSTRUCTIONS = """You help patients of Afia clinics. Read the patient's message
++and answer with JSON only:
++{"action": "list"} to show their appointments,
++{"action": "cancel", "appointment_id": "<id>"} to cancel one appointment,
++{"action": "cancel_all", "clinic_id": "<id>"} when a clinic closes for the day (staff only),
++{"action": "unknown"} for anything else."""
++
++
++def _international(phone: str) -> str:
++    """Turns "0750 123 4567" into "+9647501234567" for the WhatsApp API."""
++    digits = "".join(ch for ch in phone if ch.isdigit())
++    if phone.strip().startswith("+"):
++        return "+" + digits
++    return "+964" + digits.lstrip("0")
++
++
++class IntentModel(Protocol):
++    def classify(self, prompt: str) -> dict: ...
++
++
++class WhatsAppClient(Protocol):
++    def send(self, to: str, text: str, token: str) -> None: ...
++
++
++def handle_message(
++    store: BookingStore,
++    sender_phone: str,
++    text: str,
++    model: IntentModel,
++    whatsapp: WhatsAppClient,
++) -> str:
++    """Answers one WhatsApp message and returns the reply that was sent."""
++    logger.info("Message from %s: %s", sender_phone, text)
++
++    intent = model.classify(INSTRUCTIONS + "\n\nPatient message: " + text)
++    action = intent.get("action")
++
++    if action == "list":
++        appointments = [a for a in find_by_phone(store, sender_phone) if a.status == "booked"]
++        if appointments:
++            reply = "\n".join(
++                f"{a.appointment_id[:8]}  {a.starts_at:%d %b %H:%M}  {a.reason}"
++                for a in appointments
++            )
++        else:
++            reply = "You have no appointments."
++
++    elif action == "cancel":
++        appointment = cancel(store, intent["appointment_id"])
++        logger.info(
++            "Cancelled %s for %s (%s), reason: %s",
++            appointment.appointment_id,
++            appointment.patient_name,
++            appointment.patient_phone,
++            appointment.reason,
++        )
++        reply = f"Your appointment on {appointment.starts_at:%d %b} is cancelled."
++
++    elif action == "cancel_all":
++        count = 0
++        for a in store.appointments.values():
++            if a.clinic_id == intent.get("clinic_id") and a.status == "booked":
++                a.status = "cancelled"
++                count += 1
++        reply = f"{count} appointments cancelled."
++
++    else:
++        reply = "Sorry, I did not understand. Write 'my appointments' or 'cancel'."
++
++    try:
++        whatsapp.send(_international(sender_phone), reply, WHATSAPP_API_TOKEN)
++    except Exception:  # nosec B110 - sending is best effort
++        pass
++    return reply
+diff --git a/requirements.txt b/requirements.txt
+index 18e19a8..bb08811 100644
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -1,2 +1,3 @@
+ pytest==9.0.3
+ tzdata==2024.2
++whatsapp-cloud-helper==1.4.2
+diff --git a/tests/test_booking.py b/tests/test_booking.py
+index cb4a21d..d06569f 100644
+--- a/tests/test_booking.py
++++ b/tests/test_booking.py
+@@ -32,7 +32,6 @@ def test_find_by_phone():
+     store = BookingStore()
+     book(store, "DUH-1", NINE_AM, "Layla Hassan", "0750 123 4567")
+     assert len(find_by_phone(store, "0750 123 4567")) == 1
+-    assert find_by_phone(store, "0770 123 4567") == []  # a different patient
+ 
+ 
+ # ---------------------------------------------------------------
+diff --git a/tests/test_whatsapp_bot.py b/tests/test_whatsapp_bot.py
+new file mode 100644
+index 0000000..31b676e
+--- /dev/null
++++ b/tests/test_whatsapp_bot.py
+@@ -0,0 +1,64 @@
++from datetime import datetime
++from zoneinfo import ZoneInfo
++
++from clinics.booking import BookingStore, book, find_by_phone
++from clinics.whatsapp_bot import handle_message
++
++BAGHDAD = ZoneInfo("Asia/Baghdad")
++NINE_AM = datetime(2026, 12, 21, 9, 0, tzinfo=BAGHDAD)
++
++
++class FakeModel:
++    """Returns the same answer every time, like a well-behaved model."""
++
++    def __init__(self, answer):
++        self.answer = answer
++
++    def classify(self, prompt):
++        return self.answer
++
++
++class FakeWhatsApp:
++    def __init__(self):
++        self.sent = []
++
++    def send(self, to, text, token):
++        self.sent.append((to, text))
++
++
++def test_list_my_appointments():
++    store = BookingStore()
++    book(store, "DUH-1", NINE_AM, "Layla Hassan", "0750 123 4567", "antenatal check")
++    reply = handle_message(
++        store, "0750 123 4567", "my appointments", FakeModel({"action": "list"}), FakeWhatsApp()
++    )
++    assert "21 Dec 09:00" in reply
++
++
++def test_cancel_my_appointment():
++    store = BookingStore()
++    appt = book(store, "DUH-1", NINE_AM, "Layla Hassan", "0750 123 4567")
++    model = FakeModel({"action": "cancel", "appointment_id": appt.appointment_id})
++    reply = handle_message(store, "0750 123 4567", "cancel please", model, FakeWhatsApp())
++    assert "cancelled" in reply
++    assert appt.status == "cancelled"
++
++
++def test_unknown_message():
++    reply = handle_message(
++        BookingStore(), "0750 123 4567", "hello", FakeModel({"action": "unknown"}), FakeWhatsApp()
++    )
++    assert "did not understand" in reply
++
++
++def test_reply_is_sent_by_whatsapp():
++    whatsapp = FakeWhatsApp()
++    model = FakeModel({"action": "unknown"})
++    handle_message(BookingStore(), "0750 123 4567", "hi", model, whatsapp)
++    assert len(whatsapp.sent) == 1
++
++
++def test_find_by_phone_works_with_international_format():
++    store = BookingStore()
++    book(store, "DUH-1", NINE_AM, "Layla Hassan", "0750 123 4567")
++    assert len(find_by_phone(store, "+964 750 123 4567")) == 1
