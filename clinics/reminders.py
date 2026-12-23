@@ -22,14 +22,29 @@ class SmsClient(Protocol):
 def normalise_phone(phone: str) -> str:
     """Turns a local phone number into international format for the SMS provider.
 
-    "0750 123 4567" -> "+9647501234567"
+    Supports Iraq (+964, local mobile 07...) and Bangladesh (+880, local mobile 01...).
+    Raises ValueError if the input does not match any known shape.
+
+    "0750 123 4567"   -> "+9647501234567"
+    "01712 345 678"   -> "+8801712345678"
     """
     digits = "".join(ch for ch in phone if ch.isdigit())
     if phone.strip().startswith("+"):
-        return "+" + digits
-    if digits.startswith("00"):
-        return "+" + digits[2:]
-    return "+964" + digits.lstrip("0")
+        rest = digits
+    elif digits.startswith("00"):
+        rest = digits[2:]
+    elif digits.startswith("964") or digits.startswith("880"):
+        rest = digits
+    elif digits.startswith("07"):
+        return "+964" + digits.lstrip("0")
+    elif digits.startswith("01"):
+        return "+880" + digits.lstrip("0")
+    else:
+        raise ValueError(f"Unrecognised phone number: {phone!r}")
+
+    if rest.startswith("964") or rest.startswith("880"):
+        return "+" + rest
+    raise ValueError(f"Unrecognised phone number: {phone!r}")
 
 
 def due_reminders(
@@ -50,14 +65,16 @@ def send_reminders(
     """Sends reminders and returns how many were sent."""
     sent = 0
     for a in due_reminders(appointments, now):
+        if a.status != "booked":
+            continue
         text = (
             f"Afia clinic reminder: your appointment is at "
             f"{a.starts_at:%H:%M} on {a.starts_at:%d %B}."
         )
         try:
             sms.send(normalise_phone(a.patient_phone), text)
+            a.reminder_sent = True
+            sent += 1
         except Exception:
             logger.warning("SMS failed for appointment %s", a.appointment_id)
-        a.reminder_sent = True
-        sent += 1
     return sent
