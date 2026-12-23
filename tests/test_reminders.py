@@ -1,6 +1,8 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from clinics.booking import BookingStore, book, cancel
 from clinics.reminders import normalise_phone, send_reminders
 
@@ -67,6 +69,31 @@ def test_cancelled_appointment_gets_no_reminder():
     tomorrow = datetime(2026, 11, 17, 9, 0, tzinfo=BAGHDAD)
     appt = book(store, "DUH-1", tomorrow, "Layla Hassan", "0750 123 4567")
     cancel(store, appt.appointment_id)
+    now = datetime(2026, 11, 16, 10, 0, tzinfo=BAGHDAD)
+
+    sms = FakeSms()
+    assert send_reminders(store.appointments.values(), sms, now) == 0
+    assert sms.sent == []
+    assert appt.reminder_sent is False
+
+
+def test_normalise_bare_country_code_iraq():
+    assert normalise_phone("9647501234567") == "+9647501234567"
+
+
+def test_normalise_bare_country_code_bangladesh():
+    assert normalise_phone("8801712345678") == "+8801712345678"
+
+
+def test_normalise_raises_for_unrecognised_shape():
+    with pytest.raises(ValueError):
+        normalise_phone("0500 123 4567")
+
+
+def test_unrecognised_phone_is_not_counted():
+    store = BookingStore()
+    tomorrow = datetime(2026, 11, 17, 9, 0, tzinfo=BAGHDAD)
+    appt = book(store, "DUH-1", tomorrow, "Layla Hassan", "0500 123 4567")
     now = datetime(2026, 11, 16, 10, 0, tzinfo=BAGHDAD)
 
     sms = FakeSms()

@@ -22,19 +22,29 @@ class SmsClient(Protocol):
 def normalise_phone(phone: str) -> str:
     """Turns a local phone number into international format for the SMS provider.
 
-    Supports Iraq (+964, local 07...) and Bangladesh (+880, local 01...).
+    Supports Iraq (+964, local mobile 07...) and Bangladesh (+880, local mobile 01...).
+    Raises ValueError if the input does not match any known shape.
 
     "0750 123 4567"   -> "+9647501234567"
     "01712 345 678"   -> "+8801712345678"
     """
     digits = "".join(ch for ch in phone if ch.isdigit())
     if phone.strip().startswith("+"):
-        return "+" + digits
-    if digits.startswith("00"):
-        return "+" + digits[2:]
-    if digits.startswith("01"):
+        rest = digits
+    elif digits.startswith("00"):
+        rest = digits[2:]
+    elif digits.startswith("964") or digits.startswith("880"):
+        rest = digits
+    elif digits.startswith("07"):
+        return "+964" + digits.lstrip("0")
+    elif digits.startswith("01"):
         return "+880" + digits.lstrip("0")
-    return "+964" + digits.lstrip("0")
+    else:
+        raise ValueError(f"Unrecognised phone number: {phone!r}")
+
+    if rest.startswith("964") or rest.startswith("880"):
+        return "+" + rest
+    raise ValueError(f"Unrecognised phone number: {phone!r}")
 
 
 def due_reminders(
