@@ -77,6 +77,14 @@ def test_cancelled_appointment_gets_no_reminder():
     assert appt.reminder_sent is False
 
 
+def test_normalise_iraqi_mobile_without_leading_zero():
+    # Patients often quote their number as "750 ..." (Asiacell),
+    # "770 ..." (Korek) or "780 ..." (Zain) without the leading 0.
+    assert normalise_phone("750 123 4567") == "+9647501234567"
+    assert normalise_phone("770 765 4321") == "+9647707654321"
+    assert normalise_phone("780 111 2222") == "+9647801112222"
+
+
 def test_normalise_bare_country_code_iraq():
     assert normalise_phone("9647501234567") == "+9647501234567"
 

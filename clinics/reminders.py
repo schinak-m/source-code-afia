@@ -14,6 +14,8 @@ from clinics.booking import Appointment
 
 logger = logging.getLogger(__name__)
 
+IRAQ_MOBILE_PREFIXES = ("75", "77", "78")  # Asiacell, Korek, Zain. Confirm 79 with the team.
+
 
 class SmsClient(Protocol):
     def send(self, to: str, text: str) -> None: ...
@@ -37,6 +39,8 @@ def normalise_phone(phone: str) -> str:
         rest = digits
     elif digits.startswith("07"):
         return "+964" + digits.lstrip("0")
+    elif digits[:2] in IRAQ_MOBILE_PREFIXES:
+        return "+964" + digits
     elif digits.startswith("01"):
         return "+880" + digits.lstrip("0")
     else:
