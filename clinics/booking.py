@@ -77,8 +77,17 @@ def cancel(store: BookingStore, appointment_id: str) -> Appointment:
     return appointment
 
 
+def _digits(phone: str) -> str:
+    return "".join(ch for ch in phone if ch.isdigit())
+
+
 def find_by_phone(store: BookingStore, patient_phone: str) -> list[Appointment]:
-    """All appointments for one patient, used when a patient calls the centre."""
+    """All appointments for one patient, used by the call centre and the WhatsApp bot.
+
+    Compares the last 7 digits, so "0750 123 4567", "+964 750 123 4567" and
+    "7501234567" all find the same patient.
+    """
+    wanted = _digits(patient_phone)[-7:]
     return [
-        a for a in store.appointments.values() if a.patient_phone == patient_phone.strip()
+        a for a in store.appointments.values() if _digits(a.patient_phone).endswith(wanted)
     ]

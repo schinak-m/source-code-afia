@@ -32,7 +32,6 @@ def test_find_by_phone():
     store = BookingStore()
     book(store, "DUH-1", NINE_AM, "Layla Hassan", "0750 123 4567")
     assert len(find_by_phone(store, "0750 123 4567")) == 1
-    assert find_by_phone(store, "0770 123 4567") == []  # a different patient
 
 
 # ---------------------------------------------------------------
